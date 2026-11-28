@@ -32,3 +32,32 @@ ovs-webui/
     └── static/
         ├── index.html       # Interface utilisateur et modales de configuration
         └── app.js           # Logique client, rendu DOM et appels API
+```
+## Prérequis
+- Système hôte Linux (testé sur Pop!_OS / Ubuntu / Debian)
+- Service openvswitch-switch installé et actif sur l'hôte (/var/run/openvswitch/db.sock présent)
+- Docker et Docker Compose
+
+## Installation et déploiement
+1. Cloner le dépôt et se placer dans le répertoire du projet :
+```bash
+git clone [https://github.com/votre-utilisateur/ovs-webui.git](https://github.com/votre-utilisateur/ovs-webui.git)
+cd ovs-webui
+```
+2. Construire et démarrer le conteneur :
+```bash
+docker compose up -d --build
+```
+3. Accéder à l'interface wzb depuis un navigateur :
+```plaintext
+http://localhost:8088
+```
+## Configuration
+Les variables d'environnement suivantes peuvent être ajustées dans ```docker-compose.yml``` :
+
+| Variable | Description | Valeur par défaut |
+| :--- | :--- | :--- |
+| `OVS_DB_SOCK` | Chemin vers le socket Unix OVSDB de l'hôte | `unix:/var/run/openvswitch/db.sock` |
+
+## Notes de sécurité
+L'application nécessite le mode réseau host, la capacité Linux NET_ADMIN et un accès en lecture/écriture au socket OVSDB pour administrer les interfaces réseau de la machine hôte. Elle est destinée à un usage local ou sur un réseau d'administration isolé. Pour restreindre l'accès strictement à la machine locale, modifiez l'option --host dans le Dockerfile de 0.0.0.0 à 127.0.0.1.
