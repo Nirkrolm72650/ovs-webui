@@ -52,6 +52,9 @@ docker compose up -d --build
 ```plaintext
 http://localhost:8088
 ```
+
+<img width="1913" height="856" alt="image" src="https://github.com/user-attachments/assets/c07ee664-915e-414a-8542-a8fa28b2ab91" />
+
 ## Configuration
 Les variables d'environnement suivantes peuvent être ajustées dans ```docker-compose.yml``` :
 
