@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Open vSwitch Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-zinc-100 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 min-h-screen flex flex-col antialiased selection:bg-blue-600 selection:text-white">
+
+    <!-- Barre supérieure -->
+    <header class="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded bg-zinc-900 dark:bg-zinc-800 border border-zinc-700 flex items-center justify-center text-blue-500 font-mono font-bold text-sm">
+                    OVS
+                </div>
+                <div>
+                    <h1 class="text-sm font-semibold tracking-tight">Open vSwitch Control</h1>
+                    <p class="text-xs text-zinc-500 dark:text-zinc-400">Hôte local • <span id="ovs-socket-status" class="text-emerald-600 dark:text-emerald-400 font-medium">Connecté</span></p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <button onclick="toggleIpForward()" id="ip-forward-btn" title="Activer/désactiver le routage IPv4 entre SVI (ip_forward)" class="px-2.5 py-1.5 text-xs font-mono font-medium rounded border transition">
+                    ip_forward: ...
+                </button>
+                <button onclick="openPatchModal()" class="px-2.5 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition">
+                    + Lien Patch
+                </button>
+                <button onclick="openVethModal()" class="px-2.5 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition">
+                    + Paire veth
+                </button>
+                <button onclick="fetchState()" title="Rafraîchir" class="px-2.5 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition">
+                    Actualiser
+                </button>
+                <button onclick="toggleTheme()" id="theme-btn" class="px-2.5 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition">
+                    Thème Clair
+                </button>
+                <button onclick="openModal('modal-new-bridge')" class="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition">
+                    + Nouveau Bridge
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="hidden fixed bottom-44 right-6 z-50 max-w-md px-4 py-3 rounded border text-xs font-medium shadow-lg"></div>
+
+    <!-- Contenu Principal -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+        <!-- Métriques rapides -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md p-4">
+                <div class="text-xs text-zinc-500 dark:text-zinc-400">Bridges OVS</div>
+                <div id="stat-bridges" class="text-2xl font-semibold mt-1">0</div>
+            </div>
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md p-4">
+                <div class="text-xs text-zinc-500 dark:text-zinc-400">Ports Actifs</div>
+                <div id="stat-ports" class="text-2xl font-semibold mt-1">0</div>
+            </div>
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md p-4">
+                <div class="text-xs text-zinc-500 dark:text-zinc-400">Interfaces Disponibles</div>
+                <div id="stat-avail" class="text-2xl font-semibold mt-1">0</div>
+            </div>
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md p-4">
+                <div class="text-xs text-zinc-500 dark:text-zinc-400">Routage L3 (ip_forward)</div>
+                <div id="stat-ipforward" class="text-2xl font-semibold mt-1 font-mono">OFF</div>
+            </div>
+        </div>
+
+        <!-- Onglets -->
+        <div class="border-b border-zinc-200 dark:border-zinc-800 flex gap-6 text-sm overflow-x-auto">
+            <button onclick="switchTab('bridges')" id="tab-btn-bridges" class="pb-2.5 border-b-2 border-blue-600 font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                Bridges & Ports
+            </button>
+            <button onclick="switchTab('topology')" id="tab-btn-topology" class="pb-2.5 border-b-2 border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 whitespace-nowrap">
+                Arborescence Topologique
+            </button>
+            <button onclick="switchTab('host-ifaces')" id="tab-btn-host-ifaces" class="pb-2.5 border-b-2 border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 whitespace-nowrap">
+                Interfaces Hôte & veth
+            </button>
+            <button onclick="switchTab('flows')" id="tab-btn-flows" class="pb-2.5 border-b-2 border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 whitespace-nowrap">
+                Tables de Flux (OpenFlow)
+            </button>
+        </div>
+
+        <!-- VUE 1 : Bridges & Ports -->
+        <section id="view-bridges" class="space-y-6">
+            <div id="bridges-container" class="space-y-6"></div>
+        </section>
+
+        <!-- VUE 2 : Topologie -->
+        <section id="view-topology" class="hidden">
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md p-6">
+                <h2 class="text-sm font-semibold mb-4">Topologie Logique (Bridges → Ports / Patchs → VLANs & IP SVI)</h2>
+                <div id="topology-container" class="space-y-6"></div>
+            </div>
+        </section>
+
+        <!-- VUE 3 : Interfaces Hôte Libres -->
+        <section id="view-host-ifaces" class="hidden">
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md overflow-hidden">
+                <table class="w-full text-left text-xs">
+                    <thead class="bg-zinc-50 dark:bg-zinc-800/60 border-b border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 uppercase">
+                        <tr>
+                            <th class="py-2.5 px-4">Interface</th>
+                            <th class="py-2.5 px-4">Type</th>
+                            <th class="py-2.5 px-4">État</th>
+                            <th class="py-2.5 px-4">Adresses IP</th>
+                            <th class="py-2.5 px-4">MAC</th>
+                            <th class="py-2.5 px-4 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="host-ifaces-tbody" class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- VUE 4 : Tables de Flux OpenFlow -->
+        <section id="view-flows" class="hidden space-y-4">
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <label class="text-xs font-medium">Bridge cible :</label>
+                        <select id="flow-bridge-select" onchange="fetchBridgeFlows()" class="px-3 py-1.5 text-xs font-mono rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                        </select>
+                        <button onclick="fetchBridgeFlows()" class="px-2.5 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                            Lire les flux
+                        </button>
+                    </div>
+                    <button onclick="resetBridgeFlows()" class="px-2.5 py-1.5 text-xs rounded border border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10">
+                        Réinitialiser (NORMAL L2)
+                    </button>
+                </div>
+
+                <!-- Ajout d'une règle OpenFlow rapide -->
+                <form onsubmit="submitAddFlow(event)" class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800 text-xs">
+                    <input type="number" id="fl-prio" value="200" min="0" max="65535" placeholder="Priorité" class="sm:col-span-2 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    <input type="text" id="fl-match" required placeholder="Match (ex: dl_vlan=999 ou ip,nw_dst=10.10.20.0/24)" class="sm:col-span-5 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    <input type="text" id="fl-actions" required placeholder="Actions (ex: drop ou normal)" class="sm:col-span-3 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    <button type="submit" class="sm:col-span-2 px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">
+                        + Ajouter Flux
+                    </button>
+                </form>
+
+                <div id="flows-list" class="font-mono text-xs bg-zinc-950 text-zinc-200 border border-zinc-800 rounded p-3 space-y-1.5 max-h-72 overflow-y-auto">
+                    <div class="text-zinc-500">Sélectionnez un bridge pour inspecter ses règles OpenFlow.</div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Console d'Audit en pied de page -->
+    <footer class="bg-zinc-900 text-zinc-200 border-t border-zinc-800 mt-auto">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3">
+            <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    Journal d'audit système (ovs-vsctl / ovs-ofctl / ip / sysctl)
+                </span>
+                <span class="text-[11px] text-zinc-500">Commandes de modification uniquement</span>
+            </div>
+            <div id="audit-console" class="font-mono text-xs bg-zinc-950 border border-zinc-800 rounded p-2.5 h-32 overflow-y-auto space-y-1">
+                <div class="text-zinc-500">En attente d'actions...</div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- MODALE : Nouveau Bridge -->
+    <div id="modal-new-bridge" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-4">Créer un nouveau Bridge OVS</h3>
+            <form onsubmit="submitNewBridge(event)" class="space-y-4 text-xs">
+                <div>
+                    <label class="block font-medium mb-1">Nom du Bridge *</label>
+                    <input type="text" id="nb-name" required placeholder="ex: br-core, br-l201" pattern="[a-zA-Z0-9_.-]{1,15}" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                </div>
+                <div>
+                    <label class="block font-medium mb-1">Fail-Mode (Comportement sans contrôleur SDN)</label>
+                    <select id="nb-failmode" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                        <option value="standalone">standalone (Switch L2 classique - Recommandé)</option>
+                        <option value="secure">secure (Bloque le trafic sans règle OpenFlow)</option>
+                    </select>
+                </div>
+                <div class="flex items-center gap-6 pt-1">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="nb-stp" class="rounded border-zinc-400">
+                        <span>Activer STP</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="nb-rstp" class="rounded border-zinc-400">
+                        <span>Activer RSTP</span>
+                    </label>
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                    <button type="button" onclick="closeModal('modal-new-bridge')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Annuler</button>
+                    <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Créer le Bridge</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE : Éditer un Bridge -->
+    <div id="modal-edit-bridge" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-4">Configurer le Bridge <span id="eb-title" class="font-mono text-blue-500"></span></h3>
+            <form onsubmit="submitEditBridge(event)" class="space-y-4 text-xs">
+                <input type="hidden" id="eb-name">
+                <div>
+                    <label class="block font-medium mb-1">Fail-Mode</label>
+                    <select id="eb-failmode" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                        <option value="standalone">standalone</option>
+                        <option value="secure">secure</option>
+                    </select>
+                </div>
+                <div class="flex items-center gap-6 pt-1">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="eb-stp" class="rounded border-zinc-400">
+                        <span>Activer STP</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="eb-rstp" class="rounded border-zinc-400">
+                        <span>Activer RSTP</span>
+                    </label>
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                    <button type="button" onclick="closeModal('modal-edit-bridge')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Annuler</button>
+                    <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE : Ajouter un Port -->
+    <div id="modal-add-port" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-4">Ajouter un Port à <span id="ap-bridge-title" class="font-mono text-blue-500"></span></h3>
+            <form onsubmit="submitAddPort(event)" class="space-y-4 text-xs">
+                <input type="hidden" id="ap-bridge">
+                <div>
+                    <label class="block font-medium mb-1">Interface existante ou nouveau nom *</label>
+                    <input type="text" id="ap-name" required list="avail-ifaces-datalist" placeholder="ex: vlan10, enp3s0, veth0" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    <datalist id="avail-ifaces-datalist"></datalist>
+                </div>
+                <div>
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="ap-internal" class="rounded border-zinc-400">
+                        <span>Créer comme interface interne OVS (<code class="font-mono">type=internal</code> — idéal pour SVI L3)</span>
+                    </label>
+                </div>
+                <div>
+                    <label class="block font-medium mb-1">Mode VLAN</label>
+                    <select id="ap-vlan-mode" onchange="toggleVlanInputs('ap')" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                        <option value="trunk">Trunk (Tous VLANs ou liste filtrée)</option>
+                        <option value="access">Access (Un seul VLAN untagged)</option>
+                    </select>
+                </div>
+                <div id="ap-access-group" class="hidden">
+                    <label class="block font-medium mb-1">VLAN Tag (1 - 4094) *</label>
+                    <input type="number" id="ap-tag" min="1" max="4094" placeholder="ex: 10" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                </div>
+                <div id="ap-trunk-group">
+                    <label class="block font-medium mb-1">VLANs autorisés (optionnel, séparés par des virgules)</label>
+                    <input type="text" id="ap-trunks" placeholder="Laisser vide pour tous, ou ex: 10,20,30,100" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                    <button type="button" onclick="closeModal('modal-add-port')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Annuler</button>
+                    <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Attacher le Port</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE : Configurer VLAN d'un Port -->
+    <div id="modal-edit-port" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-4">Configuration VLAN du Port <span id="ep-title" class="font-mono text-blue-500"></span></h3>
+            <form onsubmit="submitEditPort(event)" class="space-y-4 text-xs">
+                <input type="hidden" id="ep-name">
+                <div>
+                    <label class="block font-medium mb-1">Mode VLAN</label>
+                    <select id="ep-vlan-mode" onchange="toggleVlanInputs('ep')" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                        <option value="trunk">Trunk</option>
+                        <option value="access">Access</option>
+                    </select>
+                </div>
+                <div id="ep-access-group" class="hidden">
+                    <label class="block font-medium mb-1">VLAN Tag (1 - 4094) *</label>
+                    <input type="number" id="ep-tag" min="1" max="4094" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                </div>
+                <div id="ep-trunk-group">
+                    <label class="block font-medium mb-1">VLANs Trunk (séparés par des virgules, vide = tous)</label>
+                    <input type="text" id="ep-trunks" placeholder="ex: 10,20,30,100" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                    <button type="button" onclick="closeModal('modal-edit-port')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Annuler</button>
+                    <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Appliquer VLAN</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE : Gérer les Adresses IP (SVI L3) -->
+    <div id="modal-manage-ip" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-1">Adresses IP (L3 / SVI) — <span id="ipm-title" class="font-mono text-blue-500"></span></h3>
+            <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mb-4">Assignez une passerelle IPv4/IPv6 (ex: <code class="font-mono">10.10.10.1/24</code>) sur cette interface.</p>
+
+            <input type="hidden" id="ipm-iface">
+            <div id="ipm-list" class="space-y-1.5 mb-4 max-h-40 overflow-y-auto"></div>
+
+            <form onsubmit="submitAddIp(event)" class="flex gap-2 text-xs">
+                <input type="text" id="ipm-cidr" required placeholder="ex: 10.10.10.1/24" class="flex-1 px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                <button type="submit" class="px-3 py-2 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Ajouter IP</button>
+            </form>
+
+            <div class="flex justify-end pt-4 mt-4 border-t border-zinc-200 dark:border-zinc-800 text-xs">
+                <button type="button" onclick="closeModal('modal-manage-ip')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Fermer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALE : Créer un Lien Patch entre 2 Bridges -->
+    <div id="modal-patch-link" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-1">Interconnecter deux Bridges (Ports Patch)</h3>
+            <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mb-4">Crée un câble virtuelTrunk entre un bridge Cœur (L3) et un bridge d'Accès (L2).</p>
+            <form onsubmit="submitPatchLink(event)" class="space-y-3 text-xs">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-medium mb-1">Bridge A *</label>
+                        <select id="pl-br-a" required class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono"></select>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Nom Port A *</label>
+                        <input type="text" id="pl-port-a" required placeholder="ex: p-to-l201" pattern="[a-zA-Z0-9_.-]{1,15}" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-medium mb-1">Bridge B *</label>
+                        <select id="pl-br-b" required class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono"></select>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Nom Port B *</label>
+                        <input type="text" id="pl-port-b" required placeholder="ex: p-to-core" pattern="[a-zA-Z0-9_.-]{1,15}" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-medium mb-1">VLANs Trunk autorisés (optionnel)</label>
+                    <input type="text" id="pl-trunks" placeholder="Vide = tous, ou ex: 10,20,30,40,50,60,100" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                    <button type="button" onclick="closeModal('modal-patch-link')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Annuler</button>
+                    <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Créer le Lien Patch</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE : Créer une Paire veth -->
+    <div id="modal-veth" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md max-w-md w-full p-5 shadow-xl">
+            <h3 class="text-sm font-semibold mb-1">Créer une paire d'interfaces veth</h3>
+            <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mb-4">Utile pour connecter des conteneurs, namespaces ou simuler des postes clients sur un VLAN.</p>
+            <form onsubmit="submitVeth(event)" class="space-y-3 text-xs">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-medium mb-1">Côté Switch (veth A) *</label>
+                        <input type="text" id="ve-a" required placeholder="ex: veth-pc1" pattern="[a-zA-Z0-9_.-]{1,15}" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Côté Client (veth B) *</label>
+                        <input type="text" id="ve-b" required placeholder="ex: pc1-eth0" pattern="[a-zA-Z0-9_.-]{1,15}" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-medium mb-1">Attacher veth A à un Bridge (optionnel)</label>
+                    <select id="ve-bridge" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono"></select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-medium mb-1">Mode VLAN</label>
+                        <select id="ve-mode" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                            <option value="access">Access</option>
+                            <option value="trunk">Trunk</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">VLAN Tag (si Access)</label>
+                        <input type="number" id="ve-tag" min="1" max="4094" placeholder="ex: 30" class="w-full px-3 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 font-mono">
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                    <button type="button" onclick="closeModal('modal-veth')" class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700">Annuler</button>
+                    <button type="submit" class="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">Créer la paire veth</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

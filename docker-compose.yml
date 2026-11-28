@@ -1,0 +1,13 @@
+services:
+  ovs-webui:
+    build: .
+    container_name: ovs-webui
+    restart: unless-stopped
+    network_mode: "host"
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      # Montage du socket OVSDB de Pop!_OS dans le conteneur
+      - /var/run/openvswitch:/var/run/openvswitch
+    environment:
+      - OVS_DB_SOCK=unix:/var/run/openvswitch/db.sock
